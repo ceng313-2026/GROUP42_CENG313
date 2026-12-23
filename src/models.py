@@ -2,7 +2,7 @@
 import numpy as np
 import pandas as pd
 from sklearn.linear_model import Ridge
-from sklearn.model_selection import GroupKFold
+from sklearn.model_selection import GridSearchCV, GroupKFold
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
@@ -69,3 +69,36 @@ def cross_validate(images: pd.DataFrame, folds: pd.Series, models: dict):
             predictions[name].loc[validation.index] = predicted
             scores.loc[fold, name] = kaggle_r2(validation, predicted)
     return scores, predictions
+
+
+
+def add_totals(components: pd.DataFrame) -> pd.DataFrame:
+    """Compute GDM and total biomass from the green, dead and clover columns."""
+    full = components.copy()
+    full["GDM_g"] = full["Dry_Green_g"] + full["Dry_Clover_g"]
+    full["Dry_Total_g"] = full["GDM_g"] + full["Dry_Dead_g"]
+    return full
+
+
+def weighted_r2_score(estimator, X: pd.DataFrame, y: pd.DataFrame) -> float:
+    """Score a fitted estimator with the competition metric (used by GridSearchCV).
+
+    If the estimator predicts only the three components, the totals are added first.
+    """
+    values = np.clip(estimator.predict(X), 0, None)
+    predicted = pd.DataFrame(values, index=y.index, columns=y.columns)
+    if "Dry_Total_g" not in y.columns:
+        y, predicted = add_totals(y), add_totals(predicted)
+    return kaggle_r2(y, predicted)
+
+
+def tune_estimator(estimator, grid: dict, X: pd.DataFrame, y: pd.DataFrame,
+                   groups: pd.Series, n_splits: int = 5) -> GridSearchCV:
+    """Choose hyperparameters with a cross-validation inside the training images.
+
+    Images of one group (sampling date) stay in the same inner fold.
+    The returned search is already refitted on all of X with the best parameters.
+    """
+    search = GridSearchCV(estimator, grid, scoring=weighted_r2_score,
+                          cv=GroupKFold(n_splits=n_splits))
+    return search.fit(X, y, groups=groups.loc[X.index])
