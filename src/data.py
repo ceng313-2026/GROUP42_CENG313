@@ -82,3 +82,60 @@ def load_image(data_dir, image_path, max_side: int = 600) -> Image.Image:
     image = Image.open(Path(data_dir) / image_path).convert("RGB")
     image.thumbnail((max_side, max_side))
     return image
+
+
+
+
+def split_squares(image):
+    """Split a 2:1 image into its left and right square halves."""
+    width, height = image.size
+    left = image.crop((0, 0, width // 2, height))
+    right = image.crop((width // 2, 0, width, height))
+    return [left, right]
+
+
+def image_embeddings(data_dir, image_paths, weights_path=None):
+    """Turn every image into 2048 features with a frozen, ImageNet-trained ResNet50.
+
+    Each image is split into two squares and their two feature vectors are averaged.
+    Without `weights_path` the weights are downloaded (Colab); with it they are read
+    from a file (Kaggle, no internet).
+
+    Returns (features, missing, unreadable), the same format as `image_features`.
+    """
+    # Imported here so that the Assignment 1 notebook does not need PyTorch.
+    import torch
+    from torchvision.models import ResNet50_Weights, resnet50
+
+    weights = ResNet50_Weights.IMAGENET1K_V1
+    if weights_path is None:
+        model = resnet50(weights=weights)
+    else:
+        model = resnet50(weights=None)
+        model.load_state_dict(torch.load(weights_path, map_location="cpu"))
+
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    model.fc = torch.nn.Identity()  # drop the 1000-class layer, keep its 2048 inputs
+    model = model.to(device).eval()  # eval(): fixed BatchNorm, so results are repeatable
+    preprocess = weights.transforms(resize_size=224)  # whole square to 224x224, no cropping
+
+    rows, missing, unreadable = {}, [], []
+    for path in image_paths:
+        file = Path(data_dir) / path
+        if not file.is_file():
+            missing.append(path)
+            continue
+        try:
+            with Image.open(file) as image:
+                squares = split_squares(image.convert("RGB"))
+        except Exception:
+            unreadable.append(path)
+            continue
+        batch = torch.stack([preprocess(square) for square in squares]).to(device)
+        with torch.no_grad():  # we only predict, no training
+            rows[path] = model(batch).mean(dim=0).cpu().numpy()
+
+    columns = [f"cnn_{i}" for i in range(2048)]
+    features = pd.DataFrame.from_dict(rows, orient="index", columns=columns)
+    features.index.name = "image_path"
+    return features, missing, unreadable
