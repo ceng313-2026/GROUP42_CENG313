@@ -67,7 +67,62 @@ def image_features(data_dir, image_paths):
     features.index.name = "image_path"
     return features, missing, unreadable
 
+def pixel_groups(pixels: np.ndarray) -> dict:
+    """Sort the pixels of an RGB image (values 0 to 1) into dark, green and yellow-brown.
 
+    A pixel belongs to one group at most. Returns one True/False mask per group.
+    """
+    red, green, blue = pixels[..., 0], pixels[..., 1], pixels[..., 2]
+    brightness = pixels.mean(axis=2)
+    excess_green = (2 * green - red - blue) / (red + green + blue + 1e-6)
+
+    dark = brightness < 0.20
+    is_green = ~dark & (excess_green > 0.10)
+    yellow = ~dark & ~is_green & (red - blue > 0.10)
+    return {"Dark": dark, "Green": is_green, "Yellow": yellow}
+
+
+def color_texture_features(data_dir, image_paths):
+    """Describe every image with 12 colour and texture numbers.
+
+    Mean and standard deviation of each channel, excess green (mean and standard
+    deviation), the share of dark, green and yellow-brown pixels, and edge strength.
+    Returns (features, missing, unreadable), the same format as `image_features`.
+    """
+    rows, missing, unreadable = {}, [], []
+    for path in image_paths:
+        file = Path(data_dir) / path
+        if not file.is_file():
+            missing.append(path)
+            continue
+        try:
+            with Image.open(file) as image:
+                small = image.convert("RGB").resize((1000, 500))
+        except Exception:
+            unreadable.append(path)
+            continue
+
+        pixels = np.asarray(small, dtype=np.float32) / 255
+        red, green, blue = pixels[..., 0], pixels[..., 1], pixels[..., 2]
+        excess_green = (2 * green - red - blue) / (red + green + blue + 1e-6)
+        brightness = pixels.mean(axis=2)
+        shares = {name: mask.mean() for name, mask in pixel_groups(pixels).items()}
+
+        rows[path] = {
+            "Red_mean": red.mean(), "Green_mean": green.mean(), "Blue_mean": blue.mean(),
+            "Red_std": red.std(), "Green_std": green.std(), "Blue_std": blue.std(),
+            "ExG_mean": excess_green.mean(), "ExG_std": excess_green.std(),
+            "Dark_share": shares["Dark"], "Green_share": shares["Green"],
+            "Yellow_share": shares["Yellow"],
+            "Edge_strength": (np.abs(np.diff(brightness, axis=0)).mean()
+                              + np.abs(np.diff(brightness, axis=1)).mean()) / 2,
+        }
+
+    features = pd.DataFrame.from_dict(rows, orient="index")
+    features.index.name = "image_path"
+    return features, missing, unreadable
+
+    
 def image_sizes(data_dir, image_paths) -> pd.DataFrame:
     """Return the width and height of each image (reads only the file header)."""
     sizes = {}
