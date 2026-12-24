@@ -1,6 +1,8 @@
 """Validation splits, baseline models and cross-validation."""
 import numpy as np
 import pandas as pd
+from sklearn.base import clone
+from sklearn.compose import TransformedTargetRegressor
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import GridSearchCV, GroupKFold
 from sklearn.pipeline import make_pipeline
@@ -102,3 +104,35 @@ def tune_estimator(estimator, grid: dict, X: pd.DataFrame, y: pd.DataFrame,
     search = GridSearchCV(estimator, grid, scoring=weighted_r2_score,
                           cv=GroupKFold(n_splits=n_splits))
     return search.fit(X, y, groups=groups.loc[X.index])
+
+
+
+
+def feature_predictions(features: pd.DataFrame, estimator, train: pd.DataFrame, index,
+                        grid: dict = None, groups: pd.Series = None,
+                        log_target: bool = False) -> pd.DataFrame:
+    """Fit any scikit-learn regressor on a feature table and predict the images in `index`.
+
+    With `grid`, the hyperparameters are chosen by `tune_estimator` on the training
+    images only; `groups` (sampling dates) is then required.
+    With `log_target`, the model learns log1p(grams) and its predictions are
+    converted back to grams with expm1.
+    Negative predictions are clipped to zero because a weight cannot be negative.
+    """
+    model = clone(estimator)  # leave the caller's estimator unfitted
+    if log_target:
+        model = TransformedTargetRegressor(model, func=np.log1p, inverse_func=np.expm1)
+        if grid is not None:
+            # The original model now sits inside the wrapper, so its parameters move too.
+            grid = {f"regressor__{name}": values for name, values in grid.items()}
+
+    X = features.loc[train.index]
+    if grid is None:
+        model.fit(X, train)
+    else:
+        if groups is None:
+            raise ValueError("`groups` is required when a parameter grid is given.")
+        model = tune_estimator(model, grid, X, train, groups)
+
+    values = np.clip(model.predict(features.loc[index]), 0, None)
+    return pd.DataFrame(values, index=index, columns=train.columns)
