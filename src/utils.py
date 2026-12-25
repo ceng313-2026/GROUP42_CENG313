@@ -1,6 +1,7 @@
 """Shared helpers: the competition metric and Kaggle submission files."""
 from pathlib import Path
 
+import matplotlib.pyplot as plt
 import pandas as pd
 
 # Target weights of the competition metric (see the Kaggle Evaluation page).
@@ -68,3 +69,51 @@ def save_submission(submission: pd.DataFrame, path="submission.csv") -> Path:
     path = Path(path)
     submission.to_csv(path, index=False)
     return path
+
+
+
+
+def plot_predictions(actual: pd.DataFrame, predicted: pd.DataFrame,
+                     target: str = "Dry_Total_g", title: str = "", axis=None):
+    """Scatter plot of predicted against actual grams for one target.
+
+    Points on the diagonal are perfect. Points below it were predicted too low.
+    """
+    if axis is None:
+        _, axis = plt.subplots(figsize=(5, 5))
+    x = actual[target]
+    y = predicted.loc[actual.index, target]
+
+    limit = max(x.max(), y.max()) * 1.05  # same range on both axes
+    axis.scatter(x, y, s=14, alpha=0.6)
+    axis.plot([0, limit], [0, limit], color="black", linewidth=1, label="Perfect prediction")
+    axis.set_xlim(0, limit)
+    axis.set_ylim(0, limit)
+    axis.set_aspect("equal")
+    axis.set_xlabel(f"Actual {target} (grams)")
+    axis.set_ylabel(f"Predicted {target} (grams)")
+    axis.set_title(title)
+    axis.legend(loc="upper left")
+    axis.grid(alpha=0.3)
+    return axis
+
+
+def plot_residuals(actual: pd.DataFrame, predicted: pd.DataFrame,
+                   target: str = "Dry_Total_g", title: str = "", axis=None):
+    """Scatter plot of the residuals (actual - predicted) against the predictions.
+
+    A good model leaves a shapeless cloud around zero. Points above the line were
+    predicted too low, points below it too high.
+    """
+    if axis is None:
+        _, axis = plt.subplots(figsize=(6, 4))
+    fitted = predicted.loc[actual.index, target]
+    residual = actual[target] - fitted
+
+    axis.scatter(fitted, residual, s=14, alpha=0.6)
+    axis.axhline(0, color="black", linewidth=1)
+    axis.set_xlabel(f"Predicted {target} (grams)")
+    axis.set_ylabel("Residual: actual - predicted (grams)")
+    axis.set_title(title)
+    axis.grid(alpha=0.3)
+    return axis
