@@ -27,6 +27,21 @@ def kaggle_r2(actual: pd.DataFrame, predicted: pd.DataFrame) -> float:
     total = ((actual - weighted_mean) ** 2 * weights).sum().sum()
     return float(1 - residual / total)
 
+def target_errors(actual: pd.DataFrame, predicted: pd.DataFrame) -> pd.DataFrame:
+    """RMSE, MAE (both in grams) and plain R² of every target, one row per target.
+
+    Unlike `kaggle_r2`, each target is scored on its own and against its own mean,
+    so the table shows which targets a model predicts well.
+    """
+    predicted = predicted.loc[actual.index, actual.columns]
+    error = actual - predicted
+    residual = (error ** 2).sum()
+    total = ((actual - actual.mean()) ** 2).sum()
+    return pd.DataFrame({
+        "RMSE (g)": (error ** 2).mean() ** 0.5,
+        "MAE (g)": error.abs().mean(),
+        "R²": 1 - residual / total,
+    })
 
 def make_submission(test: pd.DataFrame, predictions: pd.DataFrame) -> pd.DataFrame:
     """Turn wide predictions into the long format Kaggle expects.
