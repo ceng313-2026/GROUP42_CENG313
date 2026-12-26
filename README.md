@@ -125,7 +125,6 @@ GROUP42_CENG313/
 │   ├── models.py                    # validation splits, baselines, cross-validation, tuning
 │   └── utils.py                     # Kaggle weighted R², error table, plots, submission file
 ├── data/                            # local copy of the Kaggle data (not committed)
-├── outputs/                         # saved CNN features, created by the notebook (not committed)
 └── submissions/                     # Kaggle score screenshots
 ```
 
