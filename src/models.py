@@ -2,9 +2,11 @@
 import numpy as np
 import pandas as pd
 from sklearn.base import clone
-from sklearn.compose import TransformedTargetRegressor
-from sklearn.linear_model import Ridge
+from sklearn.compose import ColumnTransformer, TransformedTargetRegressor
+from sklearn.decomposition import PCA
+from sklearn.linear_model import Lasso, Ridge
 from sklearn.model_selection import GridSearchCV, GroupKFold
+from sklearn.neighbors import KNeighborsRegressor
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
@@ -136,3 +138,33 @@ def feature_predictions(features: pd.DataFrame, estimator, train: pd.DataFrame, 
 
     values = np.clip(model.predict(features.loc[index]), 0, None)
     return pd.DataFrame(values, index=index, columns=train.columns)
+
+
+def scale_and_reduce(features: pd.DataFrame):
+    """Standardise all columns and reduce the CNN columns, if there are any, to 50 components."""
+    cnn_columns = [column for column in features if column.startswith("cnn_")]
+    if not cnn_columns:
+        return StandardScaler()
+    reduce_cnn = make_pipeline(StandardScaler(), PCA(n_components=50, random_state=42))
+    return ColumnTransformer([("cnn", reduce_cnn, cnn_columns)], remainder=StandardScaler())
+
+
+def predictor(features: pd.DataFrame, estimator, grid: dict, groups: pd.Series,
+              log_target: bool = False):
+    """Wrap a model as the function (train, index) -> predictions that cross_validate needs."""
+    def predict(train, index):
+        return feature_predictions(features, estimator, train, index, grid=grid,
+                                   groups=groups, log_target=log_target)
+    return predict
+
+
+def linear_and_knn_models(features: pd.DataFrame) -> dict:
+    """Return {model name: (pipeline, parameter grid)} for one feature table."""
+    return {
+        "Ridge": (make_pipeline(StandardScaler(), Ridge()),
+                  {"ridge__alpha": [1, 10, 100, 1000, 10000, 100000]}),
+        "LASSO": (make_pipeline(StandardScaler(), Lasso(max_iter=10000)),
+                  {"lasso__alpha": [0.3, 1, 3, 10]}),
+        "kNN": (make_pipeline(scale_and_reduce(features), KNeighborsRegressor()),
+                {"kneighborsregressor__n_neighbors": [3, 5, 10, 20, 40]}),
+    }
