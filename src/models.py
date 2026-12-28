@@ -4,13 +4,18 @@ import pandas as pd
 from sklearn.base import clone
 from sklearn.compose import ColumnTransformer, TransformedTargetRegressor
 from sklearn.decomposition import PCA
+from sklearn.ensemble import RandomForestRegressor
 from sklearn.linear_model import Lasso, Ridge
 from sklearn.model_selection import GridSearchCV, GroupKFold
 from sklearn.neighbors import KNeighborsRegressor
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
+from sklearn.tree import DecisionTreeRegressor
 
 from .utils import kaggle_r2
+
+# GDM and total biomass are sums of these three targets.
+COMPONENTS = ["Dry_Green_g", "Dry_Dead_g", "Dry_Clover_g"]
 
 
 def split_images(images: pd.DataFrame, validation_ratio: float = 0.2, seed: int = 42):
@@ -168,3 +173,55 @@ def linear_and_knn_models(features: pd.DataFrame) -> dict:
         "kNN": (make_pipeline(scale_and_reduce(features), KNeighborsRegressor()),
                 {"kneighborsregressor__n_neighbors": [3, 5, 10, 20, 40]}),
     }
+
+
+def tree_models(features: pd.DataFrame) -> dict:
+    """Return {model name: (pipeline, parameter grid)} for one feature table."""
+    return {
+        "Decision Tree": (
+            make_pipeline(scale_and_reduce(features), DecisionTreeRegressor(random_state=42)),
+            {"decisiontreeregressor__max_depth": [2, 3, 4, 6],
+             "decisiontreeregressor__min_samples_leaf": [5, 10, 20]}),
+        "Random Forest": (
+            make_pipeline(scale_and_reduce(features),
+                          RandomForestRegressor(n_estimators=200, max_features=1 / 3,
+                                                random_state=42, n_jobs=-1)),
+            {"randomforestregressor__max_depth": [5, 10, None],
+             "randomforestregressor__min_samples_leaf": [2, 5]}),
+    }
+
+
+def component_predictor(features: pd.DataFrame, estimator, grid: dict, groups: pd.Series,
+                        log_target: bool = False):
+    """Like `predictor`, but predict green, dead and clover only and add up GDM and total."""
+    def predict(train, index):
+        components = feature_predictions(features, estimator, train[COMPONENTS], index,
+                                         grid=grid, groups=groups, log_target=log_target)
+        return add_totals(components)[train.columns]
+    return predict
+
+
+def permutation_importance_cv(images: pd.DataFrame, folds: pd.Series, features: pd.DataFrame,
+                              estimator, grid: dict, groups: pd.Series, column_groups: dict,
+                              repeats: int = 20) -> pd.DataFrame:
+    """How much does the validation R² drop when the values of some columns are shuffled?
+
+    `column_groups` maps a name to a list of columns that are shuffled together.
+    The model is fitted once per outer fold and is not refitted after shuffling.
+    Returns one row per fold and one column per name (higher = more important).
+    """
+    rng = np.random.default_rng(42)
+    drops = pd.DataFrame(index=sorted(folds.unique()), columns=list(column_groups), dtype=float)
+    for fold in drops.index:
+        train, validation = images[folds != fold], images[folds == fold]
+        model = tune_estimator(estimator, grid, features.loc[train.index], train, groups)
+        X = features.loc[validation.index]
+        normal_score = weighted_r2_score(model, X, validation)
+        for name, columns in column_groups.items():
+            shuffled_scores = []
+            for _ in range(repeats):
+                shuffled = X.copy()
+                shuffled[columns] = X[columns].to_numpy()[rng.permutation(len(X))]
+                shuffled_scores.append(weighted_r2_score(model, shuffled, validation))
+            drops.loc[fold, name] = normal_score - np.mean(shuffled_scores)
+    return drops
