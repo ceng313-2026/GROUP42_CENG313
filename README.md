@@ -174,6 +174,8 @@ with `make_submission` and `save_submission`.
 | 2026-12-26 | Yavuzhan Kılıç | Made the colour/texture Kaggle submission; analysed errors by state and feature importance |
 | 2026-12-26 | Efe Arda Dakes | Made the Kaggle submission of the best model; wrote the conclusions and ran the full notebook |
 | 2026-12-26 | Yavuzhan Kılıç | Documented the Assignment 2 solution and results in the README |
+| 2026-12-27 | Efe Arda Dakes | Moved the linear and kNN model helpers from the notebook to src/models.py |
+| 2026-12-28 | Yavuzhan Kılıç | Moved the tree, derived-total and importance helpers to src/models.py and ran the full notebook again |
 
 ## Kaggle submission history
 
